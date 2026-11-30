@@ -1,0 +1,13 @@
+min_maki_version = "0.7.0"
+providers = ["antigravity"]
+
+# net reaches the proxy, the Google token endpoint, and Cloud Code Assist for
+# the project and the model list. run reads the agy sign-in from the keyring
+# and starts the proxy. fs_read and fs_write resolve the home directory and
+# read/write captured account files under ~/.config/maki/plugins/antigravity/accounts/.
+[permissions]
+net = true
+run = true
+fs_read = true
+fs_write = true
+net_hosts = ["127.0.0.1", "oauth2.googleapis.com", "daily-cloudcode-pa.googleapis.com"]

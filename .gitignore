@@ -1,0 +1,5 @@
+/target
+# Captured sign-ins hold refresh tokens and live in ~/.config, never here.
+/accounts
+__pycache__/
+.DS_Store

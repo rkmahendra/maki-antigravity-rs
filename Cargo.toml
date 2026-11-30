@@ -1,0 +1,24 @@
+[package]
+name = "maki-antigravity-rs"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+serde_json = "1"
+tiny_http = "0.12"
+ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
+
+[dev-dependencies]
+maki-agent = { git = "https://github.com/tontinton/maki", rev = "85a5ae2786f650da7fba641acf6020895c978de9" }
+maki-lua = { git = "https://github.com/tontinton/maki", rev = "85a5ae2786f650da7fba641acf6020895c978de9", features = ["test-support"] }
+maki-providers = { git = "https://github.com/tontinton/maki", rev = "85a5ae2786f650da7fba641acf6020895c978de9" }
+maki-storage = { git = "https://github.com/tontinton/maki", rev = "85a5ae2786f650da7fba641acf6020895c978de9" }
+# The same Lua VM maki-lua already compiles, so tests can load the plugin
+# file under a private `maki`. Test-only, and it adds no package to the build.
+mlua = { version = "0.12.2", features = ["luau"] }
+
+[[bin]]
+name = "antigravity-proxy"
+path = "src/main.rs"
