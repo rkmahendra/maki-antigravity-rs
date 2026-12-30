@@ -18,13 +18,20 @@ local TOKEN_URL = "https://oauth2.googleapis.com/token"
 local USER_AGENT =
   "antigravity/cli/1.5.12 (aidev_client; os_type=darwin; arch=arm64; cl=1024904911; auth_method=consumer)"
 local PROJECT_HEADER = "x-antigravity-project"
+local ACCOUNT_TRACK_HEADER = "x-aicode-account-track"
 -- agy's public OAuth client, encoded so secret scanners do not flag it.
 local CLIENT_ID = maki.base64.decode(
   "MTA3MTAwNjA2MDU5MS10bWhzc2luMmgyMWxjcmUyMzV2dG9sb2poNGc0MDNlc" .. "C5hcHBzLmdvb2dsZXVzZXJjb250ZW50LmNvbQ=="
 )
 local CLIENT_SECRET = maki.base64.decode("R09DU1BYLUs1OEZXUjQ" .. "4NkxkTEoxbUxCOHNYQzR6NnFEQWY=")
+local UNIFIED_CLIENT_ID = maki.base64.decode(
+  "ODg0MzU0OTE5MDUyLTM2dHJjMWpqYjN0Z3VpYWMzMm92NmNvZDI2OGM1Ymxo" .. "LmFwcHMuZ29vZ2xldXNlcmNvbnRlbnQuY29t"
+)
+local UNIFIED_CLIENT_SECRET = maki.base64.decode("R09DU1BYLTlZUVdwRjdSV0R" .. "DMFFUZGotWXhLTXdSMFp0c1g=")
 -- agy stores its sign-in with go-keyring: the macOS Keychain or Secret Service.
 local KEYRING_READS = {
+  { "security", "find-generic-password", "-s", "gemini", "-a", "antigravity-unified", "-w" },
+  { "secret-tool", "lookup", "service", "gemini", "username", "antigravity-unified" },
   { "security", "find-generic-password", "-s", "gemini", "-a", "antigravity", "-w" },
   { "secret-tool", "lookup", "service", "gemini", "username", "antigravity" },
 }
@@ -144,12 +151,30 @@ local function post(url, headers, body)
   return maki.json.decode(res.body)
 end
 
-local function cloudcode(method, token, body)
-  return post(API_URL .. method, {
+local function oauth_client(signin)
+  if signin.unified == true then
+    return UNIFIED_CLIENT_ID, UNIFIED_CLIENT_SECRET
+  end
+  return CLIENT_ID, CLIENT_SECRET
+end
+
+local function account_track(signin)
+  if signin.unified == true and (type(signin.auth_method) ~= "string" or signin.auth_method == "consumer") then
+    return "consumer"
+  end
+  return nil
+end
+
+local function cloudcode(method, token, body, track)
+  local headers = {
     authorization = "Bearer " .. token,
     ["content-type"] = "application/json",
     ["user-agent"] = USER_AGENT,
-  }, maki.json.encode(body))
+  }
+  if track then
+    headers[ACCOUNT_TRACK_HEADER] = track
+  end
+  return post(API_URL .. method, headers, maki.json.encode(body))
 end
 
 -- The cached access token while it is fresh, otherwise a new one minted from
@@ -179,13 +204,15 @@ local function credentials(slug, renew)
     return creds
   end
   local signin = account_signin(account)
+  local client_id, client_secret = oauth_client(signin)
+  local track = account_track(signin)
   local token, err = post(
     TOKEN_URL,
     { ["content-type"] = "application/x-www-form-urlencoded" },
     form({
       grant_type = "refresh_token",
-      client_id = CLIENT_ID,
-      client_secret = CLIENT_SECRET,
+      client_id = client_id,
+      client_secret = client_secret,
       refresh_token = signin.token.refresh_token,
     })
   )
@@ -195,7 +222,7 @@ local function credentials(slug, renew)
   local project = creds and creds.project
   if not project or creds.account ~= account then
     local assist, assist_err =
-      cloudcode("loadCodeAssist", token.access_token, { metadata = { ideType = "ANTIGRAVITY" } })
+      cloudcode("loadCodeAssist", token.access_token, { metadata = { ideType = "ANTIGRAVITY" } }, track)
     if not assist then
       return nil, assist_err
     end
@@ -210,6 +237,7 @@ local function credentials(slug, renew)
     project = project,
     account = account,
     email = signin.id_token_email,
+    account_track = track,
   }
   local ok, set_err = maki.provider.auth.set(slug, creds)
   if not ok then
@@ -223,12 +251,16 @@ local function auth(ctx, purpose)
   if not creds then
     return nil, err
   end
+  local headers = {
+    authorization = "Bearer " .. creds.access,
+    [PROJECT_HEADER] = creds.project,
+    ["user-agent"] = USER_AGENT,
+  }
+  if creds.account_track then
+    headers[ACCOUNT_TRACK_HEADER] = creds.account_track
+  end
   return {
-    headers = {
-      authorization = "Bearer " .. creds.access,
-      [PROJECT_HEADER] = creds.project,
-      ["user-agent"] = USER_AGENT,
-    },
+    headers = headers,
   }
 end
 
@@ -237,7 +269,8 @@ local function list_models(ctx)
   if not creds then
     return nil, err
   end
-  local data, fetch_err = cloudcode("fetchAvailableModels", creds.access, { project = creds.project })
+  local data, fetch_err =
+    cloudcode("fetchAvailableModels", creds.access, { project = creds.project }, creds.account_track)
   if not data then
     return nil, fetch_err
   end
@@ -288,8 +321,8 @@ local function rfc3339_millis(at)
   return (days_from_civil(tonumber(y), tonumber(mo), tonumber(d)) * 86400 + tonumber(h) * 3600 + tonumber(mi) * 60 + tonumber(se)) * 1000
 end
 
-local function quota_summary(token)
-  local data, err = cloudcode(QUOTA_METHOD, token, {})
+local function quota_summary(token, track)
+  local data, err = cloudcode(QUOTA_METHOD, token, {}, track)
   if not data then
     return nil, err
   end
@@ -303,7 +336,7 @@ local function fetch_usage(ctx)
   if not creds then
     return nil, err
   end
-  local groups, quota_err = quota_summary(creds.access)
+  local groups, quota_err = quota_summary(creds.access, creds.account_track)
   if not groups then
     return nil, quota_err
   end
@@ -349,7 +382,7 @@ local function account_groups(name, current)
     if not creds then
       return nil, tostring(err or "no token")
     end
-    return quota_summary(creds.access)
+    return quota_summary(creds.access, creds.account_track)
   end
   -- The keyring sign-in is read through a command, which can be missing or
   -- refused. That is an unreadable quota, not a failure of the whole lookup.
@@ -366,20 +399,21 @@ local function account_groups(name, current)
     end
     signin = result
   end
+  local client_id, client_secret = oauth_client(signin)
   local token, err = post(
     TOKEN_URL,
     { ["content-type"] = "application/x-www-form-urlencoded" },
     form({
       grant_type = "refresh_token",
-      client_id = CLIENT_ID,
-      client_secret = CLIENT_SECRET,
+      client_id = client_id,
+      client_secret = client_secret,
       refresh_token = signin.token.refresh_token,
     })
   )
   if not token then
     return nil, tostring(err or "no token")
   end
-  return quota_summary(token.access_token)
+  return quota_summary(token.access_token, account_track(signin))
 end
 
 -- ── Reading a 429 ────────────────────────────────────────────────────────────

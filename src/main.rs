@@ -238,7 +238,7 @@ fn handle(mut request: tiny_http::Request, client: &ureq::Agent) {
     });
 
     let api_url = std::env::var("ANTIGRAVITY_API_URL").unwrap_or_else(|_| API_URL.to_owned());
-    let upstream = client
+    let mut upstream_req = client
         .post(&api_url)
         .header(
             "authorization",
@@ -248,8 +248,11 @@ fn handle(mut request: tiny_http::Request, client: &ureq::Agent) {
         .header(
             "user-agent",
             request_header(&request, "user-agent").unwrap_or_default(),
-        )
-        .send(serde_json::to_vec(&envelope).unwrap());
+        );
+    if let Some(track) = request_header(&request, "x-aicode-account-track") {
+        upstream_req = upstream_req.header("x-aicode-account-track", track);
+    }
+    let upstream = upstream_req.send(serde_json::to_vec(&envelope).unwrap());
 
     let upstream = match upstream {
         Ok(response) => response,
